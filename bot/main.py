@@ -1,0 +1,104 @@
+import asyncio
+import logging
+import signal
+from .deriv_ws import DerivWS
+from .strategy import Strategy
+from .tracker import Tracker
+from .stats import Stats
+from .telegram import TelegramNotifier
+from .admin import AdminServer
+from .state_manager import StateManager
+from .config import INSTRUMENT
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger('xau_bot')
+
+
+async def main_loop():
+    stats = Stats()
+    notifier = TelegramNotifier()
+    state = StateManager()
+    tracker = Tracker(notifier, stats, state)
+
+    async def on_signal(sig):
+        await tracker.open_position(sig)
+
+    strategy = Strategy(on_signal)
+
+    async def on_message(msg):
+        # This simple handler attempts to extract candle or tick info from Deriv response.
+        # Deriv message formats may vary; users should adapt parsing here to match their instrument.
+        if isinstance(msg, dict) and 'candles' in msg:
+            # example expected structure: {"candles": {"instrument": ..., "data": [{...}]}}
+            try:
+                c = msg['candles']
+                # support different shapes
+                if 'data' in c and len(c['data']) > 0:
+                    raw = c['data'][-1]
+                else:
+                    raw = c
+                candle = {
+                    'time': raw.get('epoch') or raw.get('time') or raw.get('start'),
+                    'open': float(raw.get('open', raw.get('bid'))),
+                    'high': float(raw.get('high', raw.get('high', raw.get('open', 0)))),
+                    'low': float(raw.get('low', raw.get('low', raw.get('open', 0)))),
+                    'close': float(raw.get('close', raw.get('ask', raw.get('open', 0))))
+                }
+                # Determine timeframe: try to read granularity
+                tf = int(msg['candles'].get('granularity', 1)) if isinstance(msg.get('candles'), dict) else 1
+                await strategy.feed_candle(tf, candle)
+                stats.set_last_price(candle['close'])
+            except Exception:
+                pass
+        elif isinstance(msg, dict) and 'tick' in msg:
+            # ticks provide last price
+            try:
+                t = msg['tick']
+                price = float(t.get('quote') or t.get('price') or t.get('bid'))
+                stats.set_last_price(price)
+            except Exception:
+                pass
+
+    ws = DerivWS(on_message)
+
+    # Admin server for manual /send
+    async def on_manual(data):
+        # normalize and fire same path
+        signal = {
+            'instrument': INSTRUMENT,
+            'timeframe': 'MANUAL',
+            'direction': data['direction'],
+            'entry': float(data['entry']),
+            'tp': float(data['tp']),
+            'sl': float(data['sl']),
+            'adx': data.get('adx', 0.0),
+            'trend': data.get('trend', 'Manual'),
+            'time': data.get('time')
+        }
+        await on_signal(signal)
+
+    admin = AdminServer(on_manual)
+
+    loop = asyncio.get_running_loop()
+    loop.create_task(ws.connect())
+
+    # run admin server in thread to not block event loop
+    import threading
+    t = threading.Thread(target=admin.run, kwargs={'host': '0.0.0.0', 'port': 8080}, daemon=True)
+    t.start()
+
+    # graceful shutdown
+    stop_event = asyncio.Event()
+
+    def _stop(*_):
+        stop_event.set()
+
+    loop.add_signal_handler(signal.SIGINT, _stop)
+    loop.add_signal_handler(signal.SIGTERM, _stop)
+
+    await stop_event.wait()
+    await ws.stop()
+
+
+if __name__ == '__main__':
+    asyncio.run(main_loop())

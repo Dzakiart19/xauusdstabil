@@ -1,0 +1,5 @@
+websockets>=10.0
+aiohttp>=3.8
+pandas>=2.0
+numpy>=1.25
+requests>=2.31
