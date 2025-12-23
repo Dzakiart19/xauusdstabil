@@ -1,14 +1,15 @@
 import asyncio
 import logging
 import signal
+import os
 from .deriv_ws import DerivWS
 from .strategy import Strategy
 from .tracker import Tracker
 from .stats import Stats
-from .telegram import TelegramNotifier
+from .telegram import TelegramNotifier, TelegramBotHandler
 from .admin import AdminServer
 from .state_manager import StateManager
-from .config import INSTRUMENT
+from .config import INSTRUMENT, TELEGRAM_TOKEN_ENV, TELEGRAM_CHAT_ID_ENV
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger('xau_bot')
@@ -79,9 +80,20 @@ async def main_loop():
 
     admin = AdminServer(on_manual)
 
+    # Initialize Telegram bot if token is available
+    tg_token = os.getenv(TELEGRAM_TOKEN_ENV)
+    tg_bot = None
+    if tg_token:
+        tg_bot = TelegramBotHandler(tg_token, stats, state, notifier)
+
     loop = asyncio.get_running_loop()
     loop.create_task(ws.connect())
     await admin.start(host='0.0.0.0', port=8080)
+
+    # Start Telegram bot in background if available
+    if tg_bot:
+        loop.create_task(tg_bot.start())
+        logger.info('Telegram bot handler started')
 
     # graceful shutdown
     stop_event = asyncio.Event()
@@ -93,6 +105,8 @@ async def main_loop():
     loop.add_signal_handler(signal.SIGTERM, _stop)
 
     await stop_event.wait()
+    if tg_bot:
+        await tg_bot.stop()
     await admin.stop()
     await ws.stop()
 

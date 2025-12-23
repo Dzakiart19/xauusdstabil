@@ -34,6 +34,34 @@ If Telegram credentials are not provided, signals are printed to console.
 - **Strategy**: EMA(50), RSI(3), ADX(14) with minimum threshold of 30
 - **Money Management**: TP/SL at +/- 3 USD from entry
 
+## Telegram Bot Commands
+When `TELEGRAM_TOKEN` is set, the bot listens for these commands:
+
+- `/start` - Mulai bot
+- `/dashboard` - Lihat posisi aktif & status
+- `/stats` - Statistik total (win, loss, winrate)
+- `/reset` - Reset data statistik
+- `/send <direction> <entry> <tp> <sl>` - Kirim sinyal manual
+  - Example: `/send BUY 2050.5 2053.5 2047.5`
+- `/info` - Info sistem & strategi
+- `/help` - Daftar perintah bot
+
+## Admin HTTP Endpoint
+For programmatic signal injection, POST to:
+```
+POST http://localhost:8080/send
+Content-Type: application/json
+
+{
+  "direction": "BUY",
+  "entry": 2050.5,
+  "tp": 2053.5,
+  "sl": 2047.5
+}
+```
+
 ## Notes
 - The bot does NOT auto-trade - it only sends informational signals
-- Admin server runs on port 8080 for manual signal injection via POST to `/send`
+- Admin server runs on port 8080 for manual signal injection
+- Telegram bot runs in background when TELEGRAM_TOKEN is configured
+- Statistics saved in `bot/stats.json`

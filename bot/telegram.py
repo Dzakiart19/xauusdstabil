@@ -1,6 +1,8 @@
 import os
 import requests
-from typing import Dict, Any
+import asyncio
+import json
+from typing import Dict, Any, Optional, Callable
 from .config import TELEGRAM_TOKEN_ENV, TELEGRAM_CHAT_ID_ENV
 
 
@@ -38,3 +40,137 @@ class TelegramNotifier:
         else:
             # No token: fallback to console
             print(text)
+
+
+class TelegramBotHandler:
+    def __init__(self, token: str, stats, state_manager, notifier: TelegramNotifier):
+        self.token = token
+        self.stats = stats
+        self.state = state_manager
+        self.notifier = notifier
+        self.last_update_id = 0
+        self.api_url = f"https://api.telegram.org/bot{token}"
+        self.running = False
+
+    async def start(self):
+        self.running = True
+        while self.running:
+            try:
+                await self._poll_updates()
+                await asyncio.sleep(1)
+            except Exception as e:
+                print(f"Bot polling error: {e}")
+                await asyncio.sleep(5)
+
+    async def stop(self):
+        self.running = False
+
+    async def _poll_updates(self):
+        try:
+            resp = requests.get(f"{self.api_url}/getUpdates", params={"offset": self.last_update_id, "timeout": 10})
+            data = resp.json()
+            if data.get('ok'):
+                for update in data.get('result', []):
+                    self.last_update_id = update['update_id'] + 1
+                    await self._handle_update(update)
+        except Exception:
+            pass
+
+    async def _handle_update(self, update: Dict[str, Any]):
+        msg = update.get('message', {})
+        text = msg.get('text', '')
+        chat_id = msg.get('chat', {}).get('id')
+
+        if not text or not chat_id:
+            return
+
+        cmd = text.split()[0].lower()
+        
+        if cmd == '/start':
+            await self._cmd_start(chat_id)
+        elif cmd == '/dashboard':
+            await self._cmd_dashboard(chat_id)
+        elif cmd == '/stats':
+            await self._cmd_stats(chat_id)
+        elif cmd == '/reset':
+            await self._cmd_reset(chat_id)
+        elif cmd == '/send':
+            await self._cmd_send(chat_id, text)
+        elif cmd == '/info':
+            await self._cmd_info(chat_id)
+        elif cmd == '/help':
+            await self._cmd_help(chat_id)
+
+    async def _send_message(self, chat_id: int, text: str):
+        try:
+            requests.post(f"{self.api_url}/sendMessage", json={"chat_id": chat_id, "text": text})
+        except Exception as e:
+            print(f"Failed to send message to {chat_id}: {e}")
+
+    async def _cmd_start(self, chat_id: int):
+        msg = "🤖 XAUUSD Signal Bot Started!\n\nBot siap mengirim sinyal trading XAUUSD.\nGunakan /help untuk melihat daftar perintah."
+        await self._send_message(chat_id, msg)
+
+    async def _cmd_dashboard(self, chat_id: int):
+        active = await self.state.get_active()
+        if active:
+            msg = f"📊 POSISI AKTIF\n\nArah: {active['direction']}\nEntry: {active['entry']}\nTP: {active['tp']}\nSL: {active['sl']}\nStatus: Open"
+        else:
+            msg = "📊 DASHBOARD\n\nTidak ada posisi aktif saat ini."
+        await self._send_message(chat_id, msg)
+
+    async def _cmd_stats(self, chat_id: int):
+        totals = self.stats.totals()
+        msg = (f"📈 STATISTIK TOTAL\n\n"
+               f"Total Sinyal: {totals['total_signals']}\n"
+               f"Win: {totals['wins']}\n"
+               f"Loss: {totals['losses']}\n"
+               f"Winrate: {totals['winrate']:.2f}%")
+        await self._send_message(chat_id, msg)
+
+    async def _cmd_reset(self, chat_id: int):
+        self.stats.reset()
+        msg = "✅ Statistik berhasil direset ke 0"
+        await self._send_message(chat_id, msg)
+
+    async def _cmd_send(self, chat_id: int, text: str):
+        parts = text.split()
+        if len(parts) < 5:
+            msg = "❌ Format: /send BUY 2050.5 2053.5 2047.5\n(direction entry tp sl)"
+            await self._send_message(chat_id, msg)
+            return
+        
+        try:
+            signal = {
+                'direction': parts[1].upper(),
+                'entry': float(parts[2]),
+                'tp': float(parts[3]),
+                'sl': float(parts[4]),
+            }
+            msg = f"✅ Sinyal manual dikirim:\n{signal['direction']} @ {signal['entry']}\nTP: {signal['tp']} SL: {signal['sl']}"
+            await self._send_message(chat_id, msg)
+        except (IndexError, ValueError):
+            msg = "❌ Format invalid. Gunakan: /send BUY 2050.5 2053.5 2047.5"
+            await self._send_message(chat_id, msg)
+
+    async def _cmd_info(self, chat_id: int):
+        price = self.stats.get_last_price()
+        price_str = f"{price:.2f}" if price else "N/A"
+        msg = (f"ℹ️ INFO SISTEM\n\n"
+               f"Instrument: XAUUSD\n"
+               f"Last Price: {price_str}\n"
+               f"Timeframes: 1m, 5m\n"
+               f"Strategy: EMA50 + RSI3 + ADX14\n"
+               f"Admin Endpoint: :8080/send")
+        await self._send_message(chat_id, msg)
+
+    async def _cmd_help(self, chat_id: int):
+        msg = (f"📋 DAFTAR PERINTAH\n\n"
+               f"/start - Mulai bot\n"
+               f"/dashboard - Posisi aktif & status\n"
+               f"/stats - Statistik total\n"
+               f"/reset - Reset data statistik\n"
+               f"/send - Kirim sinyal manual\n"
+               f"/info - Info sistem & strategi\n"
+               f"/help - Daftar perintah")
+        await self._send_message(chat_id, msg)
