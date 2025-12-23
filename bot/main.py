@@ -86,7 +86,7 @@ async def main_loop():
     tg_bot = None
     if tg_token:
         logger.info('TELEGRAM_TOKEN found, initializing bot handler...')
-        tg_bot = TelegramBotHandler(tg_token, stats, state, notifier)
+        tg_bot = TelegramBotHandler(tg_token, stats, state, notifier, strategy)
     else:
         logger.warning('TELEGRAM_TOKEN not set! Telegram commands disabled. Set env var to enable.')
         logger.info('Signals will be printed to console only.')

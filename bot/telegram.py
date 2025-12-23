@@ -84,11 +84,12 @@ class TelegramNotifier:
 
 
 class TelegramBotHandler:
-    def __init__(self, token: str, stats, state_manager, notifier: TelegramNotifier):
+    def __init__(self, token: str, stats, state_manager, notifier: TelegramNotifier, strategy=None):
         self.token = token
         self.stats = stats
         self.state = state_manager
         self.notifier = notifier
+        self.strategy = strategy
         self.last_update_id = 0
         self.api_url = f"https://api.telegram.org/bot{token}"
         self.running = False
@@ -194,23 +195,35 @@ class TelegramBotHandler:
         await self._send_message(chat_id, msg)
 
     async def _cmd_send(self, chat_id: int, text: str):
-        parts = text.split()
-        if len(parts) < 5:
-            msg = "❌ Format: /send BUY 2050.5 2053.5 2047.5\n(direction entry tp sl)"
+        """Send signal based on current strategy - just /send"""
+        if not self.strategy:
+            msg = "❌ Strategy tidak tersedia"
             await self._send_message(chat_id, msg)
             return
         
         try:
-            signal = {
-                'direction': parts[1].upper(),
-                'entry': float(parts[2]),
-                'tp': float(parts[3]),
-                'sl': float(parts[4]),
-            }
-            msg = f"✅ Sinyal manual dikirim:\n{signal['direction']} @ {signal['entry']}\nTP: {signal['tp']} SL: {signal['sl']}"
+            signal = await self.strategy.get_manual_signal()
+            if not signal:
+                msg = "⚠️  Tidak ada sinyal sekarang (ADX/RSI tidak sesuai)\nTunggu kondisi market yang tepat."
+                await self._send_message(chat_id, msg)
+                return
+            
+            # Fire signal
+            msg = (f"✅ SINYAL TERDETEKSI\n\n"
+                   f"Arah: {signal['direction']}\n"
+                   f"Entry: {signal['entry']:.2f}\n"
+                   f"TP: {signal['tp']:.2f}\n"
+                   f"SL: {signal['sl']:.2f}\n"
+                   f"ADX: {signal['adx']:.2f}\n"
+                   f"Trend: {signal['trend']}")
             await self._send_message(chat_id, msg)
-        except (IndexError, ValueError):
-            msg = "❌ Format invalid. Gunakan: /send BUY 2050.5 2053.5 2047.5"
+            
+            # Open position
+            if hasattr(self, '_on_signal_callback'):
+                await self._on_signal_callback(signal)
+        except Exception as e:
+            logger.error(f"Error in /send: {e}")
+            msg = f"❌ Error: {str(e)}"
             await self._send_message(chat_id, msg)
 
     async def _cmd_info(self, chat_id: int):
@@ -228,9 +241,10 @@ class TelegramBotHandler:
         msg = (f"📋 DAFTAR PERINTAH\n\n"
                f"/start - Mulai bot\n"
                f"/dashboard - Posisi aktif & status\n"
-               f"/stats - Statistik total\n"
-               f"/reset - Reset data statistik\n"
-               f"/send - Kirim sinyal manual\n"
+               f"/stats - Statistik total (win/loss)\n"
+               f"/reset - Reset statistik\n"
+               f"/send - Kirim sinyal (auto dari strategi)\n"
                f"/info - Info sistem & strategi\n"
-               f"/help - Daftar perintah")
+               f"/help - Daftar perintah\n\n"
+               f"💡 Cukup ketik /send tanpa parameter!")
         await self._send_message(chat_id, msg)

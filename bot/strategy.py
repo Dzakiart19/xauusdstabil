@@ -13,6 +13,7 @@ class Strategy:
         self._data = {1: pd.DataFrame(columns=["time", "open", "high", "low", "close"]),
                       5: pd.DataFrame(columns=["time", "open", "high", "low", "close"])}
         self.state = StateManager()
+        self.last_signal = None
 
     async def feed_candle(self, timeframe: int, candle: Dict[str, Any]):
         df = self._data.get(timeframe)
@@ -100,4 +101,68 @@ class Strategy:
             # only fire if no active position
             if not await self.state.has_active():
                 await self.state.mark_candle(last_time)
+                self.last_signal = signal
                 await self.on_signal(signal)
+    
+    async def get_manual_signal(self) -> Optional[Dict[str, Any]]:
+        """Generate signal based on current market conditions - for manual /send command"""
+        df = self._data[1]
+        if len(df) < EMA_PERIOD + 5:
+            return None
+        
+        close = df['close'].astype(float)
+        high = df['high'].astype(float)
+        low = df['low'].astype(float)
+        
+        ema50 = ema(close, EMA_PERIOD)
+        rsi_series = rsi(close, RSI_PERIOD)
+        adx_series = adx(high, low, close, ADX_PERIOD)
+        
+        # ADX filter
+        adx_val = float(adx_series.iloc[-1])
+        if adx_val <= ADX_MIN_THRESHOLD:
+            return None
+        
+        price = float(close.iloc[-1])
+        prev_rsi = float(rsi_series.iloc[-2])
+        curr_rsi = float(rsi_series.iloc[-1])
+        ema_val = float(ema50.iloc[-1])
+        
+        # Determine signal
+        signal = None
+        
+        # BUY: price above EMA, RSI bouncing from oversold
+        if price > ema_val and prev_rsi <= 30 and curr_rsi > prev_rsi and 20 <= curr_rsi <= 23:
+            entry = price
+            tp = round(entry + TP_DELTA, 2)
+            sl = round(entry - SL_DELTA, 2)
+            signal = {
+                'instrument': 'XAUUSD',
+                'timeframe': 'MANUAL',
+                'direction': 'BUY',
+                'entry': entry,
+                'tp': tp,
+                'sl': sl,
+                'adx': adx_val,
+                'trend': 'Bullish',
+                'time': datetime.utcnow().strftime('%Y-%m-%d %H:%M')
+            }
+        
+        # SELL: price below EMA, RSI falling from overbought
+        elif price < ema_val and prev_rsi >= 70 and curr_rsi < prev_rsi and curr_rsi >= 77:
+            entry = price
+            tp = round(entry - TP_DELTA, 2)
+            sl = round(entry + SL_DELTA, 2)
+            signal = {
+                'instrument': 'XAUUSD',
+                'timeframe': 'MANUAL',
+                'direction': 'SELL',
+                'entry': entry,
+                'tp': tp,
+                'sl': sl,
+                'adx': adx_val,
+                'trend': 'Bearish',
+                'time': datetime.utcnow().strftime('%Y-%m-%d %H:%M')
+            }
+        
+        return signal
