@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import websockets
+import os
 from typing import Callable, Dict, Any
 from .config import DERIV_WS_URL, INSTRUMENT, TIMEFRAMES
 
@@ -9,9 +10,11 @@ logger = logging.getLogger(__name__)
 
 
 class DerivWS:
-    """Simple Deriv WebSocket connector. Emits raw messages to subscribers.
-
-    Note: The exact subscription payload for XAUUSD may vary. Configure in calling code.
+    """Deriv WebSocket connector for real-time XAUUSD prices.
+    
+    Supports both authenticated (with token) and public connections.
+    Authenticated: Receives real tick prices
+    Public: Receives subscription confirmations only
     """
 
     def __init__(self, on_message: Callable[[Dict[str, Any]], None]):
@@ -19,6 +22,8 @@ class DerivWS:
         self.on_message = on_message
         self._ws = None
         self._running = False
+        self.token = os.getenv("DERIV_TOKEN")
+        self.authenticated = False
 
     async def connect(self):
         self._running = True
@@ -27,6 +32,11 @@ class DerivWS:
                 async with websockets.connect(self.url) as ws:
                     self._ws = ws
                     logger.info("Connected to Deriv WebSocket")
+                    
+                    # Authenticate if token available
+                    if self.token:
+                        await self._authenticate()
+                    
                     await self._subscribe_defaults()
                     async for message in ws:
                         try:
@@ -37,36 +47,55 @@ class DerivWS:
             except Exception as e:
                 logger.exception("DerivWS connection error: %s", e)
                 await asyncio.sleep(5)
+    
+    async def _authenticate(self):
+        """Authenticate with Deriv API using token for real price data"""
+        try:
+            auth_req = {
+                "authorize": self.token
+            }
+            await self._ws.send(json.dumps(auth_req))
+            
+            # Wait for auth response
+            auth_response = await asyncio.wait_for(self._ws.recv(), timeout=5.0)
+            data = json.loads(auth_response)
+            
+            if data.get("authorize"):
+                self.authenticated = True
+                logger.info("✅ Authenticated with Deriv API - Real prices enabled!")
+            else:
+                logger.error("❌ Deriv authentication failed")
+                self.authenticated = False
+        except Exception as e:
+            logger.warning(f"Authentication failed (will use public mode): {e}")
+            self.authenticated = False
 
     async def _subscribe_defaults(self):
-        # Subscribe to real-time ticks and candles from Deriv
-        # Using proper Deriv API v3 format for XAUUSD
+        # Subscribe to real-time XAUUSD price data
         try:
-            # Subscribe to real-time ticks (highest frequency price updates)
-            # Try multiple symbol formats that Deriv might use
-            symbols = [INSTRUMENT, f"forex/{INSTRUMENT}", "XAUUSD", "forex/XAUUSD"]
-            
-            for symbol in symbols:
+            if self.authenticated:
+                # Authenticated: subscribe to high-frequency ticks
+                logger.info("Subscribing to real-time XAUUSD ticks (authenticated)")
                 ticks_req = {
-                    "ticks": symbol,
+                    "ticks": "frxXAUUSD",
                     "subscribe": 1
                 }
                 await self._ws.send(json.dumps(ticks_req))
-                logger.info(f"Subscribed to ticks: {symbol}")
-            
-            # Subscribe to candles for each timeframe
-            for tf in TIMEFRAMES:
+                logger.info("✅ Real-time tick subscription sent")
+            else:
+                # Public mode: try basic subscription
+                logger.warning("Public mode: Basic subscription (may not receive ticks)")
+                symbols = [INSTRUMENT, "frxXAUUSD", "XAUUSD"]
+                
                 for symbol in symbols:
-                    candles_req = {
-                        "candles": symbol,
-                        "granularity": tf,
+                    ticks_req = {
+                        "ticks": symbol,
                         "subscribe": 1
                     }
-                    await self._ws.send(json.dumps(candles_req))
-                    logger.info(f"Subscribed to candles: {symbol} tf={tf}")
+                    await self._ws.send(json.dumps(ticks_req))
                     
         except Exception as e:
-            logger.exception(f"Failed to subscribe; verify XAUUSD instrument format: {e}")
+            logger.exception(f"Failed to subscribe: {e}")
 
     async def _handle_message(self, data: Dict[str, Any]):
         # Log received price updates

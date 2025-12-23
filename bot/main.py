@@ -94,12 +94,17 @@ async def main_loop():
 
     loop = asyncio.get_running_loop()
     
-    # Check if using real Deriv data or simulator
-    use_simulator = not os.getenv("DERIV_TOKEN")
+    # Priority: Try real Deriv WebSocket, fallback to simulator
+    deriv_token = os.getenv("DERIV_TOKEN")
     
-    if use_simulator:
+    if deriv_token:
+        logger.info("🚀 Using REAL Deriv WebSocket prices")
+        logger.info(f"Starting WebSocket connection to Deriv...")
+        loop.create_task(ws.connect())
+    else:
         logger.warning("⚠️  DERIV_TOKEN not set - using price simulator for testing")
-        logger.warning("For REAL prices: export DERIV_TOKEN='your_token'")
+        logger.warning("For REAL Deriv prices: export DERIV_TOKEN='your_api_token'")
+        logger.info("Simulator: Price movement ±0.01-0.05 per tick (realistic)")
         
         # Use price simulator for testing
         async def on_simulated_price(price):
@@ -107,10 +112,6 @@ async def main_loop():
         
         simulator = PriceSimulator(on_simulated_price)
         loop.create_task(simulator.start(initial_price=2050.0))
-    else:
-        logger.info('Using REAL Deriv WebSocket prices')
-        logger.info('Starting WebSocket connection...')
-        loop.create_task(ws.connect())
     
     logger.info('Starting admin HTTP server on 0.0.0.0:8080...')
     await admin.start(host='0.0.0.0', port=8080)
