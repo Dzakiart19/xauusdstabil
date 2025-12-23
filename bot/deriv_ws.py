@@ -71,31 +71,31 @@ class DerivWS:
             self.authenticated = False
 
     async def _subscribe_defaults(self):
-        # Subscribe to real-time XAUUSD price data
+        # Subscribe to REAL-TIME XAUUSD ticks from Deriv
         try:
-            if self.authenticated:
-                # Authenticated: subscribe to high-frequency ticks
-                logger.info("Subscribing to real-time XAUUSD ticks (authenticated)")
-                ticks_req = {
-                    "ticks": "frxXAUUSD",
-                    "subscribe": 1
-                }
-                await self._ws.send(json.dumps(ticks_req))
-                logger.info("✅ Real-time tick subscription sent")
-            else:
-                # Public mode: try basic subscription
-                logger.warning("Public mode: Basic subscription (may not receive ticks)")
-                symbols = [INSTRUMENT, "frxXAUUSD", "XAUUSD"]
-                
-                for symbol in symbols:
-                    ticks_req = {
-                        "ticks": symbol,
+            logger.info("📡 Subscribing to real-time XAUUSD ticks...")
+            
+            # Primary subscription (Deriv's standard format for gold)
+            ticks_req = {
+                "ticks": "frxXAUUSD",
+                "subscribe": 1
+            }
+            await self._ws.send(json.dumps(ticks_req))
+            logger.info("✅ Subscribed to frxXAUUSD ticks")
+            
+            # Backup subscriptions
+            for backup_symbol in ["XAUUSD", "R_100"]:
+                try:
+                    backup_req = {
+                        "ticks": backup_symbol,
                         "subscribe": 1
                     }
-                    await self._ws.send(json.dumps(ticks_req))
+                    await self._ws.send(json.dumps(backup_req))
+                except Exception:
+                    pass
                     
         except Exception as e:
-            logger.exception(f"Failed to subscribe: {e}")
+            logger.error(f"Subscription error: {e}")
 
     async def _handle_message(self, data: Dict[str, Any]):
         # Log received price updates
