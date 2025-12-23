@@ -1,9 +1,12 @@
 import os
-import requests
+import aiohttp
 import asyncio
 import json
+import logging
 from typing import Dict, Any, Optional, Callable
 from .config import TELEGRAM_TOKEN_ENV, TELEGRAM_CHAT_ID_ENV
+
+logger = logging.getLogger(__name__)
 
 
 class TelegramNotifier:
@@ -34,8 +37,12 @@ class TelegramNotifier:
         if self.token and self.chat_id:
             url = f"https://api.telegram.org/bot{self.token}/sendMessage"
             try:
-                requests.post(url, json={"chat_id": self.chat_id, "text": text})
-            except Exception:
+                async with aiohttp.ClientSession() as session:
+                    async with session.post(url, json={"chat_id": self.chat_id, "text": text}) as resp:
+                        if resp.status != 200:
+                            logger.warning(f"Telegram send failed: {resp.status}")
+            except Exception as e:
+                logger.error(f"Telegram send error: {e}")
                 print("Telegram send failed; message:\n", text)
         else:
             # No token: fallback to console
@@ -51,30 +58,39 @@ class TelegramBotHandler:
         self.last_update_id = 0
         self.api_url = f"https://api.telegram.org/bot{token}"
         self.running = False
+        logger.info("TelegramBotHandler initialized")
 
     async def start(self):
         self.running = True
+        logger.info("Telegram bot handler started, polling for updates...")
         while self.running:
             try:
                 await self._poll_updates()
                 await asyncio.sleep(1)
             except Exception as e:
-                print(f"Bot polling error: {e}")
+                logger.error(f"Bot polling error: {e}", exc_info=True)
                 await asyncio.sleep(5)
 
     async def stop(self):
         self.running = False
+        logger.info("Telegram bot handler stopped")
 
     async def _poll_updates(self):
         try:
-            resp = requests.get(f"{self.api_url}/getUpdates", params={"offset": self.last_update_id, "timeout": 10})
-            data = resp.json()
-            if data.get('ok'):
-                for update in data.get('result', []):
-                    self.last_update_id = update['update_id'] + 1
-                    await self._handle_update(update)
-        except Exception:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"{self.api_url}/getUpdates", params={"offset": self.last_update_id, "timeout": 10}) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        if data.get('ok'):
+                            for update in data.get('result', []):
+                                self.last_update_id = update['update_id'] + 1
+                                await self._handle_update(update)
+                    else:
+                        logger.warning(f"getUpdates failed: {resp.status}")
+        except asyncio.TimeoutError:
             pass
+        except Exception as e:
+            logger.error(f"_poll_updates error: {e}", exc_info=True)
 
     async def _handle_update(self, update: Dict[str, Any]):
         msg = update.get('message', {})
@@ -84,6 +100,7 @@ class TelegramBotHandler:
         if not text or not chat_id:
             return
 
+        logger.info(f"Got message from {chat_id}: {text[:50]}")
         cmd = text.split()[0].lower()
         
         if cmd == '/start':
@@ -100,12 +117,17 @@ class TelegramBotHandler:
             await self._cmd_info(chat_id)
         elif cmd == '/help':
             await self._cmd_help(chat_id)
+        else:
+            await self._send_message(chat_id, f"❌ Perintah tidak dikenal: {cmd}\nGunakan /help untuk melihat daftar perintah")
 
     async def _send_message(self, chat_id: int, text: str):
         try:
-            requests.post(f"{self.api_url}/sendMessage", json={"chat_id": chat_id, "text": text})
+            async with aiohttp.ClientSession() as session:
+                async with session.post(f"{self.api_url}/sendMessage", json={"chat_id": chat_id, "text": text}) as resp:
+                    if resp.status != 200:
+                        logger.warning(f"Failed to send message to {chat_id}: {resp.status}")
         except Exception as e:
-            print(f"Failed to send message to {chat_id}: {e}")
+            logger.error(f"Failed to send message to {chat_id}: {e}")
 
     async def _cmd_start(self, chat_id: int):
         msg = "🤖 XAUUSD Signal Bot Started!\n\nBot siap mengirim sinyal trading XAUUSD.\nGunakan /help untuk melihat daftar perintah."
