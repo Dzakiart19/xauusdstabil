@@ -81,11 +81,7 @@ async def main_loop():
 
     loop = asyncio.get_running_loop()
     loop.create_task(ws.connect())
-
-    # run admin server in thread to not block event loop
-    import threading
-    t = threading.Thread(target=admin.run, kwargs={'host': '0.0.0.0', 'port': 8080}, daemon=True)
-    t.start()
+    await admin.start(host='0.0.0.0', port=8080)
 
     # graceful shutdown
     stop_event = asyncio.Event()
@@ -97,6 +93,7 @@ async def main_loop():
     loop.add_signal_handler(signal.SIGTERM, _stop)
 
     await stop_event.wait()
+    await admin.stop()
     await ws.stop()
 
 

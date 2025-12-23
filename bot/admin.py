@@ -7,6 +7,7 @@ class AdminServer:
         self.app = web.Application()
         self.on_manual_signal = on_manual_signal
         self.app.add_routes([web.post('/send', self._send_signal)])
+        self.runner = None
 
     async def _send_signal(self, request):
         data = await request.json()
@@ -14,5 +15,12 @@ class AdminServer:
         await self.on_manual_signal(data)
         return web.json_response({'status': 'ok'})
 
-    def run(self, host='0.0.0.0', port=8080):
-        web.run_app(self.app, host=host, port=port)
+    async def start(self, host='0.0.0.0', port=8080):
+        self.runner = web.AppRunner(self.app)
+        await self.runner.setup()
+        site = web.TCPSite(self.runner, host, port)
+        await site.start()
+
+    async def stop(self):
+        if self.runner:
+            await self.runner.cleanup()
