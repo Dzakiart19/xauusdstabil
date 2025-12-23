@@ -84,16 +84,26 @@ async def main_loop():
     tg_token = os.getenv(TELEGRAM_TOKEN_ENV)
     tg_bot = None
     if tg_token:
+        logger.info('TELEGRAM_TOKEN found, initializing bot handler...')
         tg_bot = TelegramBotHandler(tg_token, stats, state, notifier)
+    else:
+        logger.warning('TELEGRAM_TOKEN not set! Telegram commands disabled. Set env var to enable.')
+        logger.info('Signals will be printed to console only.')
 
     loop = asyncio.get_running_loop()
+    logger.info('Starting WebSocket connection...')
     loop.create_task(ws.connect())
+    
+    logger.info('Starting admin HTTP server on 0.0.0.0:8080...')
     await admin.start(host='0.0.0.0', port=8080)
+    logger.info('Admin server started! Ready for POST /send requests')
 
     # Start Telegram bot in background if available
     if tg_bot:
+        logger.info('Starting Telegram bot polling handler...')
         loop.create_task(tg_bot.start())
-        logger.info('Telegram bot handler started')
+    else:
+        logger.info('Telegram bot handler not started (no token set)')
 
     # graceful shutdown
     stop_event = asyncio.Event()

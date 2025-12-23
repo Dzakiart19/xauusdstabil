@@ -16,16 +16,30 @@ This is a Telegram signal bot for XAUUSD (Gold) trading using Deriv public WebSo
 - `bot/admin.py` - Admin HTTP server for manual signals (port 8080)
 
 ## Running the Bot
-The bot runs as a console application with the command:
+
+### Option 1: Without Telegram (Console Only)
+```bash
+python -m bot.main
 ```
+Signals will print to console. Admin endpoint still works on port 8080.
+
+### Option 2: With Telegram Bot (Interactive Commands)
+```bash
+export TELEGRAM_TOKEN="YOUR_BOT_TOKEN"
+export TELEGRAM_CHAT_ID="YOUR_CHAT_ID"
 python -m bot.main
 ```
 
+### Getting Telegram Credentials
+1. Create a bot with BotFather: https://t.me/botfather
+2. Get token from BotFather
+3. Get your chat ID by sending a message to your bot and calling: `https://api.telegram.org/botYOUR_TOKEN/getUpdates`
+
 ## Environment Variables
-- `TELEGRAM_TOKEN` - Your Telegram bot token (optional, for notifications)
+- `TELEGRAM_TOKEN` - Your Telegram bot token (optional, enables /commands)
 - `TELEGRAM_CHAT_ID` - Target Telegram chat ID (optional)
 
-If Telegram credentials are not provided, signals are printed to console.
+If Telegram not configured, bot still works normally - signals go to console only.
 
 ## Technical Details
 - **Language**: Python 3.11
