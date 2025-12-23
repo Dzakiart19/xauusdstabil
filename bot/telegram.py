@@ -123,11 +123,15 @@ class TelegramBotHandler:
     async def _send_message(self, chat_id: int, text: str):
         try:
             async with aiohttp.ClientSession() as session:
-                async with session.post(f"{self.api_url}/sendMessage", json={"chat_id": chat_id, "text": text}) as resp:
+                async with session.post(f"{self.api_url}/sendMessage", json={"chat_id": chat_id, "text": text}, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                    data = await resp.text()
+                    logger.info(f"Message sent to {chat_id}: status={resp.status}")
                     if resp.status != 200:
-                        logger.warning(f"Failed to send message to {chat_id}: {resp.status}")
+                        logger.error(f"Failed to send: {resp.status} - {data}")
+                    else:
+                        logger.info(f"✓ Response sent successfully")
         except Exception as e:
-            logger.error(f"Failed to send message to {chat_id}: {e}")
+            logger.error(f"Failed to send message to {chat_id}: {e}", exc_info=True)
 
     async def _cmd_start(self, chat_id: int):
         msg = "🤖 XAUUSD Signal Bot Started!\n\nBot siap mengirim sinyal trading XAUUSD.\nGunakan /help untuk melihat daftar perintah."
