@@ -9,6 +9,7 @@ from .stats import Stats
 from .telegram import TelegramNotifier, TelegramBotHandler
 from .admin import AdminServer
 from .state_manager import StateManager
+from .price_simulator import PriceSimulator
 from .config import INSTRUMENT, TELEGRAM_TOKEN_ENV, TELEGRAM_CHAT_ID_ENV
 
 logging.basicConfig(level=logging.INFO)
@@ -52,13 +53,14 @@ async def main_loop():
             except Exception:
                 pass
         elif isinstance(msg, dict) and 'tick' in msg:
-            # ticks provide last price
+            # ticks provide last price (REAL-TIME)
             try:
                 t = msg['tick']
                 price = float(t.get('quote') or t.get('price') or t.get('bid'))
                 stats.set_last_price(price)
-            except Exception:
-                pass
+                logger.debug(f"Price update from tick: {price}")
+            except Exception as e:
+                logger.error(f"Failed to parse tick: {e}")
 
     ws = DerivWS(on_message)
 
@@ -91,8 +93,24 @@ async def main_loop():
         logger.info('Signals will be printed to console only.')
 
     loop = asyncio.get_running_loop()
-    logger.info('Starting WebSocket connection...')
-    loop.create_task(ws.connect())
+    
+    # Check if using real Deriv data or simulator
+    use_simulator = not os.getenv("DERIV_TOKEN")
+    
+    if use_simulator:
+        logger.warning("⚠️  DERIV_TOKEN not set - using price simulator for testing")
+        logger.warning("For REAL prices: export DERIV_TOKEN='your_token'")
+        
+        # Use price simulator for testing
+        async def on_simulated_price(price):
+            stats.set_last_price(price)
+        
+        simulator = PriceSimulator(on_simulated_price)
+        loop.create_task(simulator.start(initial_price=2050.0))
+    else:
+        logger.info('Using REAL Deriv WebSocket prices')
+        logger.info('Starting WebSocket connection...')
+        loop.create_task(ws.connect())
     
     logger.info('Starting admin HTTP server on 0.0.0.0:8080...')
     await admin.start(host='0.0.0.0', port=8080)

@@ -39,20 +39,48 @@ class DerivWS:
                 await asyncio.sleep(5)
 
     async def _subscribe_defaults(self):
-        # Default: attempt to subscribe to ticks and candles for INSTRUMENT.
-        # Users may modify payload according to Deriv naming for XAUUSD.
+        # Subscribe to real-time ticks and candles from Deriv
+        # Using proper Deriv API v3 format for XAUUSD
         try:
-            # subscribe to ticks
-            ticks_req = {"ticks": INSTRUMENT}
-            await self._ws.send(json.dumps(ticks_req))
-            # subscribe to candles for each timeframe (Deriv uses 'candles' request)
+            # Subscribe to real-time ticks (highest frequency price updates)
+            # Try multiple symbol formats that Deriv might use
+            symbols = [INSTRUMENT, f"forex/{INSTRUMENT}", "XAUUSD", "forex/XAUUSD"]
+            
+            for symbol in symbols:
+                ticks_req = {
+                    "ticks": symbol,
+                    "subscribe": 1
+                }
+                await self._ws.send(json.dumps(ticks_req))
+                logger.info(f"Subscribed to ticks: {symbol}")
+            
+            # Subscribe to candles for each timeframe
             for tf in TIMEFRAMES:
-                candles_req = {"candles": INSTRUMENT, "granularity": tf}
-                await self._ws.send(json.dumps(candles_req))
-        except Exception:
-            logger.exception("Failed to send subscribe messages; verify instrument name.")
+                for symbol in symbols:
+                    candles_req = {
+                        "candles": symbol,
+                        "granularity": tf,
+                        "subscribe": 1
+                    }
+                    await self._ws.send(json.dumps(candles_req))
+                    logger.info(f"Subscribed to candles: {symbol} tf={tf}")
+                    
+        except Exception as e:
+            logger.exception(f"Failed to subscribe; verify XAUUSD instrument format: {e}")
 
     async def _handle_message(self, data: Dict[str, Any]):
+        # Log received price updates
+        if 'tick' in data:
+            tick = data.get('tick', {})
+            price = tick.get('quote') or tick.get('bid')
+            if price:
+                logger.debug(f"Tick received: {price}")
+        elif 'candles' in data:
+            candle = data.get('candles', {})
+            close = candle.get('close') if isinstance(candle, dict) else None
+            if close:
+                logger.debug(f"Candle received: {close}")
+        
         # pass through to callback
         try:
             await self.on_message(data)
