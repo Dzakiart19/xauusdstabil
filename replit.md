@@ -74,8 +74,32 @@ Content-Type: application/json
 }
 ```
 
+## Real-Time Price Tracking
+
+When a trade is active, the bot sends **real-time price updates to Telegram every 5 seconds**:
+
+```
+🟢 XAUUSD TRACKING
+
+Direction: BUY
+Entry: 2050.00
+Current: 2050.50
+TP: 2053.00
+SL: 2047.00
+
+PnL: +0.50 USD
+To TP: +2.50
+To SL: -3.50
+```
+
+Price tracking continues until TP or SL is hit. Once trade closes, final result is sent:
+- 🟢 **WIN**: TP hit → +$3 profit
+- 🔴 **LOSS**: SL hit → -$3 loss
+- Updated winrate
+
 ## Notes
 - The bot does NOT auto-trade - it only sends informational signals
 - Admin server runs on port 8080 for manual signal injection
-- Telegram bot runs in background when TELEGRAM_TOKEN is configured
+- Real-time price tracking: Updates every 5 seconds during active trades
+- Telegram bot runs in background when TELEGRAM_BOT_TOKEN is configured
 - Statistics saved in `bot/stats.json`

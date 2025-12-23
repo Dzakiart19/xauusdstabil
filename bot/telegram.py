@@ -22,6 +22,40 @@ class TelegramNotifier:
         msg = self._format_result(res)
         await self._send(msg)
 
+    async def send_price_update(self, pos: Dict[str, Any], current_price: float):
+        """Send real-time price update during active trade."""
+        msg = self._format_price_update(pos, current_price)
+        await self._send(msg)
+
+    def _format_price_update(self, pos: Dict[str, Any], current_price: float) -> str:
+        direction = pos['direction']
+        entry = pos['entry']
+        tp = pos['tp']
+        sl = pos['sl']
+        
+        # Calculate distance to TP and SL
+        if direction == 'BUY':
+            dist_to_tp = tp - current_price
+            dist_to_sl = current_price - sl
+            pnl = current_price - entry
+        else:  # SELL
+            dist_to_tp = current_price - tp
+            dist_to_sl = sl - current_price
+            pnl = entry - current_price
+        
+        # Status emoji
+        status = "🔴" if pnl < 0 else "🟢"
+        
+        return (f"{status} XAUUSD TRACKING\n\n"
+                f"Direction: {direction}\n"
+                f"Entry: {entry:.2f}\n"
+                f"Current: {current_price:.2f}\n"
+                f"TP: {tp:.2f}\n"
+                f"SL: {sl:.2f}\n\n"
+                f"PnL: {pnl:+.2f} USD\n"
+                f"To TP: {dist_to_tp:.2f}\n"
+                f"To SL: {dist_to_sl:.2f}")
+
     def _format_signal(self, s: Dict[str, Any]) -> str:
         return (f"XAUUSD GOLD\nTimeframe: {s['timeframe']}\nSignal: {s['direction']}\n"
                 f"Entry: {s['entry']}\nStop Loss: {s['sl']}\nTake Profit: {s['tp']}\n"
